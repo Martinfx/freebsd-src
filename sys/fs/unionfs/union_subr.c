@@ -741,13 +741,10 @@ unionfs_relookup(struct vnode *dvp, struct vnode **vpp,
 		cn->cn_flags |= NOCACHE;
 	}
 
-	vref(dvp);
 	VOP_UNLOCK(dvp);
 
-	if ((error = vfs_relookup(dvp, vpp, cn, refstart))) {
+	if ((error = vfs_relookup(dvp, vpp, cn, refstart)))
 		vn_lock(dvp, LK_EXCLUSIVE | LK_RETRY);
-	} else
-		vrele(dvp);
 
 	KASSERT(cn->cn_pnbuf == path, ("%s: cn_pnbuf changed", __func__));
 
@@ -1305,12 +1302,9 @@ unionfs_vn_create_on_upper(struct vnode **vpp, struct vnode *udvp,
 	nd.ni_cnd.cn_nameptr = nd.ni_cnd.cn_pnbuf;
 	NDPREINIT(&nd);
 
-	vref(udvp);
 	VOP_UNLOCK(vp);
-	if ((error = vfs_relookup(udvp, &uvp, &nd.ni_cnd, false)) != 0) {
-		vrele(udvp);
+	if ((error = vfs_relookup(udvp, &uvp, &nd.ni_cnd, false)) != 0)
 		return (error);
-	}
 
 	if (uvp != NULL) {
 		if (uvp == udvp)
@@ -1338,7 +1332,7 @@ unionfs_vn_create_on_upper(struct vnode **vpp, struct vnode *udvp,
 	}
 
 unionfs_vn_create_on_upper_cleanup:
-	vput(udvp);
+	VOP_UNLOCK(udvp);
 	return (error);
 }
 
@@ -1561,12 +1555,9 @@ unionfs_vn_symlink_on_upper(struct vnode **vpp, struct vnode *udvp,
 	nd.ni_cnd.cn_nameptr = nd.ni_cnd.cn_pnbuf;
 	NDPREINIT(&nd);
 
-	vref(udvp);
 	VOP_UNLOCK(vp);
-	if ((error = vfs_relookup(udvp, &uvp, &nd.ni_cnd, false)) != 0) {
-		vrele(udvp);
+	if ((error = vfs_relookup(udvp, &uvp, &nd.ni_cnd, false)) != 0)
 		return (error);
-	}
 
 	if (uvp != NULL) {
 		if (uvp == udvp)
@@ -1582,7 +1573,7 @@ unionfs_vn_symlink_on_upper(struct vnode **vpp, struct vnode *udvp,
 		*vpp = uvp;
 
 unionfs_vn_symlink_on_upper_cleanup:
-	vput(udvp);
+	VOP_UNLOCK(udvp);
 	return (error);
 }
 

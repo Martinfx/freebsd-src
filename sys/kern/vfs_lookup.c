@@ -1765,7 +1765,19 @@ bad_unlocked:
 
 /*
  * relookup - lookup a path name component
- *    Used by lookup to re-acquire things.
+ *    Used by filesystems to redo lookup of a single path component.
+ * dvp: parent directory vnode, must be passed referenced and unlocked.
+ *      Upon failure, dvp will remain unlocked and its reference state
+ *      will be unchanged.  If LOCKPARENT is specified in cnp->cn_flags,
+ *      dvp will be returned locked upon success.
+ * vpp: output param storing the looked-up vnode, if found.
+ *      Upon failure, *vpp will be NULL.  Upon successful completion,
+ *      *vpp will be NULL if the namei operation in cnp is CREATE or
+ *      RENAME and the component doesn't exist, otherwise it will store
+ *      a referenced vnode.  *vpp may be the same as dvp, in which case
+ *      a reference will be added to dvp.  If LOCKLEAF is specified in
+ *      cnp->cn_flags, *vpp will be returned locked upon success.
+ * refstart: if true, add a reference to dvp upon successful completion.
  */
 int
 vfs_relookup(struct vnode *dvp, struct vnode **vpp, struct componentname *cnp,
@@ -1777,6 +1789,9 @@ vfs_relookup(struct vnode *dvp, struct vnode **vpp, struct componentname *cnp,
 
 	KASSERT(cnp->cn_flags & ISLASTCN,
 	    ("relookup: Not given last component."));
+	KASSERT(cnp->cn_nameptr[0] != '\0',
+	    ("%s: empty name", __func__));
+
 	/*
 	 * Setup: break out flag bits into variables.
 	 */
@@ -1787,31 +1802,6 @@ vfs_relookup(struct vnode *dvp, struct vnode **vpp, struct componentname *cnp,
 	dp = dvp;
 	cnp->cn_lkflags = LK_EXCLUSIVE;
 	vn_lock(dp, LK_EXCLUSIVE | LK_RETRY);
-
-	/*
-	 * Search a new directory.
-	 *
-	 * See a comment in vfs_lookup for cnp->cn_nameptr.
-	 *
-	 * Check for "" which represents the root directory after slash
-	 * removal.
-	 */
-	if (cnp->cn_nameptr[0] == '\0') {
-		/*
-		 * Support only LOOKUP for "/" because lookup()
-		 * can't succeed for CREATE, DELETE and RENAME.
-		 */
-		KASSERT(cnp->cn_nameiop == LOOKUP, ("nameiop must be LOOKUP"));
-		KASSERT(dp->v_type == VDIR, ("dp is not a directory"));
-
-		if (!(cnp->cn_flags & LOCKLEAF))
-			VOP_UNLOCK(dp);
-		*vpp = dp;
-		/* XXX This should probably move to the top of function. */
-		if (refstart)
-			panic("lookup: SAVESTART");
-		return (0);
-	}
 
 	if (cnp->cn_flags & ISDOTDOT)
 		panic ("relookup: lookup on dot-dot");
@@ -1852,17 +1842,14 @@ vfs_relookup(struct vnode *dvp, struct vnode **vpp, struct componentname *cnp,
 	if (rdonly &&
 	    (cnp->cn_nameiop == DELETE || cnp->cn_nameiop == RENAME)) {
 		if (dvp == dp)
-			vrele(dvp);
+			vrele(dp);
 		else
-			vput(dvp);
+			vput(dp);
+		dp = dvp;
 		error = EROFS;
 		goto bad;
 	}
-	/*
-	 * Set the parent lock/ref state to the requested state.
-	 */
-	if ((cnp->cn_flags & LOCKPARENT) == 0 && dvp != dp)
-		VOP_UNLOCK(dvp);
+
 	/*
 	 * Check for symbolic link
 	 */
@@ -1873,11 +1860,21 @@ vfs_relookup(struct vnode *dvp, struct vnode **vpp, struct componentname *cnp,
 	if (refstart)
 		vref(dvp);
 
-	if ((cnp->cn_flags & LOCKLEAF) == 0)
-		VOP_UNLOCK(dp);
+	/*
+	 * Set the parent and child lock state to the requested state.
+	 */
+	if (dvp == dp) {
+		if ((cnp->cn_flags & (LOCKPARENT | LOCKLEAF)) == 0)
+			VOP_UNLOCK(dp);
+	} else {
+		if ((cnp->cn_flags & LOCKLEAF) == 0)
+			VOP_UNLOCK(dp);
+		if ((cnp->cn_flags & LOCKPARENT) == 0)
+			VOP_UNLOCK(dvp);
+	}
 	return (0);
 bad:
-	vput(dp);
+	VOP_UNLOCK(dp);
 	*vpp = NULL;
 	return (error);
 }
