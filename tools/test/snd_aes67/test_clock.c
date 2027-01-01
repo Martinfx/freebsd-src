@@ -70,6 +70,13 @@ main(void)
 	const uint8_t s[4] = { 0x11, 0x22, 0x33, 0x44 };
 	aes67_s32le_to_l24(b, s, 1);
 	CHECK(b[0] == 0x44 && b[1] == 0x33 && b[2] == 0x22, "L24 byte order\n");
+	aes67_s32le_to_l16(b, s, 1);
+	CHECK(b[0] == 0x44 && b[1] == 0x33, "L16 byte order\n");
+	for (unsigned i = 0; i < sizeof(a); i++)
+		a[i] = i % 4 > 1 ? random() : 0;
+	aes67_s32le_to_l16(b, a, 1024);
+	aes67_l16_to_s32le(d, b, 1024);
+	CHECK(memcmp(a, d, sizeof(a)) == 0, "L16 round trip\n");
 
 	printf("%s, worst 24h error %jd frame(s)\n", failed ? "FAILED" : "OK", (intmax_t)worst);
 	return (failed != 0);

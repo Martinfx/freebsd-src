@@ -39,7 +39,7 @@ struct aes67_io_stream {
 	uint32_t	flags;
 #define	AES67_RX_LATCH	0x01		/* map timestamps by arrival time */
 	uint32_t	pt;		/* payload type, RX: 0 accepts any */
-	uint32_t	pad;
+	uint32_t	width;		/* bytes per sample: 3 is L24, 2 is L16 */
 };
 
 /* Media time is frame at uptime sbt.  The frequency is kept. */

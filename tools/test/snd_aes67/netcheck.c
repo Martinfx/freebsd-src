@@ -2,7 +2,8 @@
  * Bit-exactness test between two machines.  One plays an endless 24-bit
  * counter, the other one checks that every frame follows the previous one.
  * cc -O2 -Wall -o netcheck netcheck.c
- * usage: netcheck play|check /dev/dspN channels rate seconds
+ * usage: netcheck play|check /dev/dspN channels rate seconds [bits]
+ * bits is 24 (default) or 16, for streams sent as L16.
  */
 #include <sys/types.h>
 #include <sys/ioctl.h>
@@ -24,17 +25,23 @@ main(int argc, char **argv)
 	uint64_t bad = 0, lead = 0;
 	uint32_t ch, f = 0, got, period, rate;
 	int32_t *b;
-	int fd, play, synced = 0, v;
+	int bits = 24, fd, play, shift, synced = 0, v;
 	size_t size;
 
-	if (argc != 6)
-		errx(2, "usage: netcheck play|check dev channels rate seconds");
+	if (argc != 6 && argc != 7)
+		errx(2, "usage: netcheck play|check dev channels rate seconds "
+		    "[bits]");
+	if (argc == 7)
+		bits = atoi(argv[6]);
+	if (bits != 16 && bits != 24)
+		errx(2, "bits must be 16 or 24");
+	shift = 32 - bits;
 	play = strcmp(argv[1], "play") == 0;
 	ch = atoi(argv[3]);
 	rate = atoi(argv[4]);
 	total = (uint64_t)rate * atoi(argv[5]);
 	/* Frames until the counter wraps, zero is reserved for silence. */
-	period = 0xfffffe / ch;
+	period = ((1u << bits) - 2) / ch;
 	size = BLOCK * ch * 4;
 	b = malloc(size);
 
@@ -55,7 +62,7 @@ main(int argc, char **argv)
 			for (int i = 0; i < BLOCK; i++, f = (f + 1) % period)
 				for (uint32_t c = 0; c < ch; c++)
 					b[i * ch + c] =
-					    (int32_t)((f * ch + c + 1) << 8);
+					    (int32_t)((f * ch + c + 1) << shift);
 			if (write(fd, b, size) != (ssize_t)size)
 				err(2, "write");
 			n += BLOCK;
@@ -79,7 +86,7 @@ main(int argc, char **argv)
 				if (synced) silent++; else lead++;
 				continue;
 			}
-			got = (((uint32_t)s[0] >> 8) - 1) / ch;
+			got = (((uint32_t)s[0] >> shift) - 1) / ch;
 			if (synced && got != f) {
 				gaps++;
 				skipped += (got + period - f) % period;
@@ -89,7 +96,7 @@ main(int argc, char **argv)
 			}
 			synced = 1;
 			for (uint32_t c = 0; c < ch; c++)
-				if (s[c] != (int32_t)((got * ch + c + 1) << 8))
+				if (s[c] != (int32_t)((got * ch + c + 1) << shift))
 					ok = 0;
 			if (ok) good++; else bad++;
 			f = (got + 1) % period;

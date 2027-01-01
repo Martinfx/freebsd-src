@@ -331,14 +331,15 @@ make_sdp(struct stream *s, const uint8_t *gm)
 	    "c=IN IP4 %s%s\r\n"
 	    "t=0 0\r\n"
 	    "m=audio %d RTP/AVP %u\r\n"
-	    "a=rtpmap:%u L24/%u/%u\r\n"
+	    "a=rtpmap:%u L%u/%u/%u\r\n"
 	    "a=ptime:%.6g\r\n"
 	    "a=recvonly\r\n"
 	    "a=ts-refclk:%s\r\n"
 	    "a=mediaclk:direct=%u\r\n",
 	    (uintmax_t)s->sdp_id, (uintmax_t)s->sdp_id, local, session,
 	    s->conf.index + 1, addr, scope, ntohs(s->addr.sin_port),
-	    s->conf.pt, s->conf.pt, info.rate, s->conf.channels,
+	    s->conf.pt, s->conf.pt, s->conf.width * 8, info.rate,
+	    s->conf.channels,
 	    info.ptime * 1000.0 / info.rate, ref, s->conf.ts_offset);
 }
 
@@ -745,6 +746,7 @@ usage(void)
 "  -c n     channels per stream (default: as many as fit, at most 8)\n"
 "  -d ms    playout delay of received streams (default 5)\n"
 "  -D n     PTP domain (0)\n"
+"  -f fmt   L24 (default) or L16, for all streams\n"
 "  -L       loop multicast back to this host\n"
 "  -n name  session name\n"
 "  -p n     payload type sent (97); any is received\n"
@@ -765,13 +767,22 @@ main(int argc, char **argv)
 	int64_t next_sap = 0, next_update, now;
 	uint32_t max;
 	int c, channels = 0, i, rxch = 0, sap = -1, txch = 0, unit = 0;
+	int width = 3;
 	bool announce = true;
 
-	while ((c = getopt(argc, argv, "c:D:d:i:Lm:n:p:qr:T:t:u:v")) != -1)
+	while ((c = getopt(argc, argv, "c:D:d:f:i:Lm:n:p:qr:T:t:u:v")) != -1)
 		switch (c) {
 		case 'c': channels = atoi(optarg); break;
 		case 'D': domain = atoi(optarg); break;
 		case 'd': delay_ms = atof(optarg); break;
+		case 'f':
+			if (strcmp(optarg, "L24") == 0)
+				width = 3;
+			else if (strcmp(optarg, "L16") == 0)
+				width = 2;
+			else
+				usage();
+			break;
 		case 'i': ifname = optarg; break;
 		case 'L': mcast_loop = 1; break;
 		case 'm':
@@ -809,7 +820,7 @@ main(int argc, char **argv)
 	    info.channels, info.rate, info.ptime);
 
 	if (channels == 0) {
-		max = AES67_PAYLOAD_MAX / (info.ptime * 3);
+		max = AES67_PAYLOAD_MAX / (info.ptime * width);
 		if (max > AES67_STREAM_CHANNELS)
 			max = AES67_STREAM_CHANNELS;
 		channels = max < info.channels ? max : info.channels;
@@ -818,6 +829,7 @@ main(int argc, char **argv)
 		struct stream *s = &streams[i];
 
 		s->conf.channels = channels;
+		s->conf.width = width;
 		s->conf.first = s->tx ? txch : rxch;
 		if (s->tx) {
 			txch += channels;

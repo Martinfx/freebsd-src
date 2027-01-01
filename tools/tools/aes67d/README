@@ -38,6 +38,9 @@ Streams start once the clock is locked.  -d is the time from sampling at the
 sender to playout here, so it has to cover the packet time, the network and
 scheduling.  Raise it if rx_late or rx_missing grow.
 
+Samples are L24.  Use -f L16 on both sides for 16 bits, the low 8 bits of a
+24-bit signal are then dropped without dither.
+
 What to watch:
 
 	sysctl dev.aes67.0

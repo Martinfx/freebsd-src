@@ -1,7 +1,7 @@
 /*-
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * Media clock and L24 payload helpers for snd_aes67.
+ * Media clock and L16/L24 payload helpers for snd_aes67.
  *
  * No kernel dependencies besides fixed-width types, so the same code is
  * exercised by tools/test/snd_aes67/test_clock.c in userland.
@@ -121,6 +121,29 @@ aes67_l24_to_s32le(uint8_t *dst, const uint8_t *src, uint32_t samples)
 	for (; samples > 0; samples--, src += 3, dst += 4) {
 		dst[0] = 0;
 		dst[1] = src[2];
+		dst[2] = src[1];
+		dst[3] = src[0];
+	}
+}
+
+/* The same for L16, which drops the low 16 bits. */
+static inline void
+aes67_s32le_to_l16(uint8_t *dst, const uint8_t *src, uint32_t samples)
+{
+
+	for (; samples > 0; samples--, src += 4, dst += 2) {
+		dst[0] = src[3];
+		dst[1] = src[2];
+	}
+}
+
+static inline void
+aes67_l16_to_s32le(uint8_t *dst, const uint8_t *src, uint32_t samples)
+{
+
+	for (; samples > 0; samples--, src += 2, dst += 4) {
+		dst[0] = 0;
+		dst[1] = 0;
 		dst[2] = src[1];
 		dst[3] = src[0];
 	}

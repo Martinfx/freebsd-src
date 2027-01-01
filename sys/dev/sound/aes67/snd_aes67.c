@@ -4,7 +4,7 @@
  * snd_aes67 - EXPERIMENTAL AES67 virtual sound device.
  *
  * A pcm(4) device whose position is derived from a media clock.  Playback is
- * sent as RTP/L24, received RTP/L24 is recorded.  Sockets, clock servo and
+ * sent as RTP (L24 or L16), received RTP is recorded.  Sockets, clock servo and
  * session announcements are the business of the daemon behind
  * /dev/aes67ctlN, see aes67_io.h.
  *
@@ -193,6 +193,26 @@ aes67_ring_slot(struct aes67_softc *sc, int64_t frame, int64_t **tag)
 	return (sc->ring + (size_t)slot * sc->payload_bytes);
 }
 
+static void
+aes67_encode(uint8_t *dst, const uint8_t *src, u_int samples, u_int width)
+{
+
+	if (width == 2)
+		aes67_s32le_to_l16(dst, src, samples);
+	else
+		aes67_s32le_to_l24(dst, src, samples);
+}
+
+static void
+aes67_decode(uint8_t *dst, const uint8_t *src, u_int samples, u_int width)
+{
+
+	if (width == 2)
+		aes67_l16_to_s32le(dst, src, samples);
+	else
+		aes67_l24_to_s32le(dst, src, samples);
+}
+
 /* RTP transmit. */
 
 /*
@@ -215,7 +235,8 @@ aes67_tx_packet(struct aes67_softc *sc, const uint8_t *src, int64_t frame)
 		tx = &sc->tx[i];
 		if (!tx->active)
 			continue;
-		len = AES67_RTP_HDR + sc->ptime * tx->conf.channels * 3;
+		len = AES67_RTP_HDR +
+		    sc->ptime * tx->conf.channels * tx->conf.width;
 		tx->seq++;	/* a local drop is a loss, too */
 		if (mbufq_full(&tx->q) || (m = m_get2(space + len, M_NOWAIT,
 		    MT_DATA, M_PKTHDR)) == NULL) {
@@ -235,10 +256,10 @@ aes67_tx_packet(struct aes67_softc *sc, const uint8_t *src, int64_t frame)
 			memset(p, 0, len - AES67_RTP_HDR);
 		else
 			for (f = 0; f < sc->ptime; f++) {
-				aes67_s32le_to_l24(p, src +
-				    f * sc->frame_bytes + tx->conf.first * 4,
-				    tx->conf.channels);
-				p += tx->conf.channels * 3;
+				aes67_encode(p, src + f * sc->frame_bytes +
+				    tx->conf.first * 4, tx->conf.channels,
+				    tx->conf.width);
+				p += tx->conf.channels * tx->conf.width;
 			}
 		(void)mbufq_enqueue(&tx->q, m);
 	}
@@ -344,12 +365,13 @@ aes67_rx_packet(struct aes67_rx *rx, struct mbuf *m, u_int off, u_int len,
 	uint32_t ssrc, ts;
 	int32_t diff;
 	int16_t gap;
-	u_int bytes, ch, hlen, i, n, pos;
+	u_int bytes, ch, hlen, i, n, pos, width;
 	bool far, latch;
 
 	mtx_assert(&sc->lock, MA_OWNED);
 
 	ch = rx->conf.channels;
+	width = rx->conf.width;
 	if (len < sizeof(h))
 		goto drop;
 	m_copydata(m, off, sizeof(h), h);
@@ -357,9 +379,9 @@ aes67_rx_packet(struct aes67_rx *rx, struct mbuf *m, u_int off, u_int len,
 	if (hlen == 0 || (rx->conf.pt != 0 && (h[1] & 0x7f) != rx->conf.pt))
 		goto drop;
 	bytes = len - hlen;
-	if (bytes > sizeof(rx->pkt) || bytes % (ch * 3) != 0)
+	if (bytes > sizeof(rx->pkt) || bytes % (ch * width) != 0)
 		goto drop;
-	n = bytes / (ch * 3);
+	n = bytes / (ch * width);
 	ts = be32dec(h + 4);
 	ssrc = be32dec(h + 8);
 
@@ -428,8 +450,8 @@ aes67_rx_packet(struct aes67_rx *rx, struct mbuf *m, u_int off, u_int len,
 	m_copydata(m, off + hlen, bytes, rx->pkt);
 	for (i = 0; i < n; i++) {
 		pos = (frame + i) & (AES67_RX_FRAMES - 1);
-		aes67_l24_to_s32le(rx->data + (size_t)pos * ch * 4,
-		    rx->pkt + i * ch * 3, ch);
+		aes67_decode(rx->data + (size_t)pos * ch * 4,
+		    rx->pkt + i * ch * width, ch, width);
 		rx->tag[pos] = frame + i;
 	}
 	return;
@@ -1073,7 +1095,9 @@ aes67_stream_socket(struct aes67_softc *sc, struct aes67_io_stream *conf,
 	    conf->first >= sc->channels ||
 	    conf->channels > sc->channels - conf->first)
 		return (EINVAL);
-	if (tx ? sc->ptime * conf->channels * 3 > AES67_PAYLOAD_MAX :
+	if (conf->width != 2 && conf->width != 3)
+		return (EINVAL);
+	if (tx ? sc->ptime * conf->channels * conf->width > AES67_PAYLOAD_MAX :
 	    conf->delay < sc->ptime || conf->delay > AES67_RX_DELAY_MAX)
 		return (EINVAL);
 
