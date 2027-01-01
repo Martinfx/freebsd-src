@@ -1,0 +1,56 @@
+aes67d - EXPERIMENTAL companion daemon of snd_aes67
+
+It creates the RTP sockets, hands them to the driver, steers the media clock
+and announces sent streams with SAP.  Streams stop when it exits.
+
+Build (sources must match the running kernel, run from the top of the tree):
+
+	make -C sys/modules/sound/driver/aes67 SYSDIR=$PWD/sys
+	cd tools/tools/aes67d
+	cc -O2 -I../../../sys/dev/sound/aes67 -o aes67d aes67d.c
+
+Load, here for 2 channels and the mandatory AES67 profile:
+
+	kenv hw.aes67.channels=2
+	kenv hw.aes67.rate=48000
+	kenv hw.aes67.ptime=48
+	kldload <objdir>/snd_aes67.ko
+	sysctl dev.pcm.0.play.vchans=0 dev.pcm.0.rec.vchans=0
+
+Use the pcm unit shown in /dev/sndstat.  The pcm format is always S32_LE at
+the media clock rate with exactly the configured number of channels.
+
+Two FreeBSD machines without PTP.  The receiver follows the sender's clock:
+
+	A# aes67d -i em0 -m free -t 239.69.1.1 -v
+	B# aes67d -i em0 -m stream -r 239.69.1.1 -d 5 -v
+
+Check bit by bit with ../../test/snd_aes67/netcheck.c:
+
+	A# netcheck play  /dev/dsp0 2 48000 3600
+	B# netcheck check /dev/dsp0 2 48000 600	# exit status 0 is perfect
+
+With a PTPv2 grandmaster (any AES67 device, or ptp4l on Linux):
+
+	# aes67d -i em0 -m ptp -t 239.69.1.1 -r 239.69.1.2 -d 5 -v
+
+Streams start once the clock is locked.  -d is the time from sampling at the
+sender to playout here, so it has to cover the packet time, the network and
+scheduling.  Raise it if rx_late or rx_missing grow.
+
+What to watch:
+
+	sysctl dev.aes67.0
+
+	tx_errors, rx_lost, rx_late, rx_missing, stalls should not grow
+	max_batch	worst lateness of the driver in packets, can be reset
+
+Any AES67 receiver can use the SDP printed by -v.  For example, with the SDP
+in a file:
+
+	ffmpeg -protocol_whitelist file,udp,rtp -i stream.sdp out.wav
+
+Limits: IPv4 only.  Received streams are given by address, SAP is not
+listened to.  PTP uses software timestamps, expect tens of microseconds, and
+the end to end delay mechanism only.  There is no RTCP, SIP, RTSP, mDNS or
+ST 2022-7.

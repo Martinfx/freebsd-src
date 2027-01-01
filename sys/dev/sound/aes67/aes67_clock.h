@@ -65,17 +65,32 @@ aes67_clock_init(struct aes67_clock *c, int64_t now, uint32_t rate)
 	c->ppb = 0;
 }
 
-/* Current media frame.  The caller serializes access to the clock. */
+/*
+ * Media frame at time now, *frac is its fraction as 0.32.  The caller
+ * serializes access to the clock.
+ */
+static inline int64_t
+aes67_clock_frame_fp(struct aes67_clock *c, int64_t now, uint64_t *frac)
+{
+	uint64_t fp;
+
+	if (now <= c->base_sbt) {
+		*frac = c->base_frac;
+		return (c->base_frame);
+	}
+	if (now - c->base_sbt > AES67_CLK_STEP)
+		aes67_clock_rebase(c, now);
+	fp = aes67_clock_span(c, now - c->base_sbt);
+	*frac = (uint32_t)fp;
+	return (c->base_frame + (int64_t)(fp >> 32));
+}
+
 static inline int64_t
 aes67_clock_frame(struct aes67_clock *c, int64_t now)
 {
+	uint64_t frac;
 
-	if (now <= c->base_sbt)
-		return (c->base_frame);
-	if (now - c->base_sbt > AES67_CLK_STEP)
-		aes67_clock_rebase(c, now);
-	return (c->base_frame +
-	    (int64_t)(aes67_clock_span(c, now - c->base_sbt) >> 32));
+	return (aes67_clock_frame_fp(c, now, &frac));
 }
 
 /* Change the frequency without a phase step. */
