@@ -1,0 +1,27 @@
+Tests for snd_aes67, an EXPERIMENTAL AES67 virtual sound device.
+
+Stage 1 only: a pcm(4) device whose position comes from a media clock, with
+an internal loopback.  There is no RTP and no PTP yet.
+
+Build and load (sources must match the running kernel):
+
+	make -C /usr/src/sys/modules/sound/driver/aes67
+	kenv hw.aes67.channels=8	# also hw.aes67.rate, hw.aes67.ptime
+	kldload <objdir>/snd_aes67.ko
+	sysctl dev.pcm.0.play.vchans=0 dev.pcm.0.rec.vchans=0
+	sysctl dev.aes67.0.loopback=1
+
+Use the pcm unit shown in /dev/sndstat.
+
+loopback	Bit-exact (24 bit) playback to recording test.
+		cc -O2 -o loopback loopback.c -lpthread
+		./loopback /dev/dsp0 8 48000 20
+		Exit status: 0 exact, 2 data right but the host was too
+		slow, 1 wrong data or setup error.
+rate		Media clock against CLOCK_MONOTONIC.
+		cc -O2 -o rate rate.c && ./rate 48000 0 20
+test_clock	Userland unit test of the clock arithmetic.
+
+Known problem: if the callout is delayed by more than the whole pcm buffer,
+sound(4) can not see it and audio may be out of order for a moment.  This is
+counted in dev.aes67.0.stalls, which should stay at 0.
